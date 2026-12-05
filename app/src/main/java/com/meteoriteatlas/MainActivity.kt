@@ -108,7 +108,9 @@ class MainActivity:AppCompatActivity() {
  private var offline=false
  private val styles=listOf("هجين: أقمار Esri + أسماء الولايات والطرق (موصى به)","خريطة الطرق (OpenStreetMap)","أقمار Esri فقط","تضاريس + خطوط ارتفاع (OpenTopoMap)","أقمار Sentinel-2 مجانية + أسماء","أقمار Esri Clarity + أسماء (أوضح أحياناً)","ظلال التضاريس Esri + أسماء","خريطة MBTiles مستوردة (بدون إنترنت)","أقمار MapTiler (بمفتاح مجاني)")
  private val labelOverlays=ArrayList<TilesOverlay>()
- private var myLoc:MyLocationNewOverlay?=null
+ private var myLoc:MyLoc?=null
+ private var following=false
+ private var centerOnFix=false
  private val pages=ArrayList<View>()
  private val tabs=ArrayList<TextView>()
  private var styleReady=false
@@ -175,6 +177,7 @@ class MainActivity:AppCompatActivity() {
 
  override fun onCreate(savedInstanceState:Bundle?) {
   super.onCreate(savedInstanceState)
+  myLoc=MyLoc(this){f->try{onFix(f)}catch(_:Exception){}}
   val mapRoot=File(filesDir,"osmdroid");mapRoot.mkdirs()
   Configuration.getInstance().setOsmdroidBasePath(mapRoot)
   Configuration.getInstance().setOsmdroidTileCache(File(mapRoot,"tiles"))
@@ -217,7 +220,9 @@ class MainActivity:AppCompatActivity() {
   showPage(0)
   updateCoord()
   if(prefs.getBoolean("rec_on",false)){recFab.background=round(Color.rgb(198,40,40))}
-  if(!prefs.contains("near_on")){prefs.edit().putBoolean("near_on",false).apply();ui.postDelayed({needLoc{prefs.edit().putBoolean("near_on",true).apply();syncService();updateNearBtn()}},1500)}
+  val firstNear=!prefs.contains("near_on")
+  if(firstNear)prefs.edit().putBoolean("near_on",false).apply()
+  ui.postDelayed({needLoc{startGps();if(firstNear){prefs.edit().putBoolean("near_on",true).apply();syncService();updateNearBtn()}}},800)
   if(prefs.getBoolean("rec_on",false)||prefs.getBoolean("near_on",false))syncService()
   ui.postDelayed(tick,1500)
   load(false)
@@ -243,6 +248,7 @@ class MainActivity:AppCompatActivity() {
   // ---- Page 0: full-screen map only ----
   val mapPage=FrameLayout(this)
   map=MapView(this).apply{setMultiTouchControls(true);setBuiltInZoomControls(false);isTilesScaledToDpi=false;setTilesScaleFactor(1f);setUseDataConnection(!offline);minZoomLevel=3.0}
+  map.setOnTouchListener{_,e->if(e.action==android.view.MotionEvent.ACTION_MOVE)following=false;false}
   mapPage.addView(map,FrameLayout.LayoutParams(-1,-1))
   countChip=TextView(this).apply{text="☄ جارٍ التحميل…";textSize=13f;setTextColor(Color.WHITE);setPadding(dp(12),dp(6),dp(12),dp(6));background=GradientDrawable().apply{cornerRadius=dp(16).toFloat();setColor(Color.argb(220,16,35,45))}}
   fun fab(t:String,k:Int,f:()->Unit):TextView{
@@ -486,19 +492,34 @@ class MainActivity:AppCompatActivity() {
   showGroup(g)
  }
 
+ private fun onFix(l:android.location.Location){
+  routeOv.fix=l
+  routeOv.myPos=GeoPoint(l.latitude,l.longitude)
+  val p=GeoPoint(l.latitude,l.longitude)
+  if(centerOnFix){centerOnFix=false;following=true;map.controller.setZoom(15.0);map.controller.animateTo(p);say("تم تحديد موقعك (±${l.accuracy.toInt()} م).")}
+  else if(following)map.controller.animateTo(p)
+  map.invalidate();updateCoord()
+ }
+ private fun startGps(){if(hasLocationPermission())myLoc?.start()}
  private fun locate(follow:Boolean){
   if(!hasLocationPermission()){requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION),if(follow)5001 else 5003);return}
-  if(myLoc==null){val ov=MyLocationNewOverlay(GpsMyLocationProvider(this),map);myLoc=ov;map.overlays.add(ov)}
-  val o=myLoc?:return
-  o.enableMyLocation();if(follow)o.enableFollowLocation();if(follow)say("جارٍ تحديد موقعك بالـGPS… تأكد أن الموقع مفعّل في الهاتف.")
-  if(follow)o.runOnFirstFix{runOnUiThread{val p=o.myLocation;if(p!=null){map.controller.setZoom(13.0);map.controller.animateTo(p);say("تم تحديد موقعك.")}}}
+  val m=myLoc?:return
+  if(!m.enabled()){
+   say("الموقع (GPS) مغلق في هاتفك. فعّله من الإعدادات.")
+   try{startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))}catch(_:Exception){}
+   return
+  }
+  m.start()
+  val f=m.lastFix
+  if(f!=null){following=true;map.controller.setZoom(maxOf(map.zoomLevelDouble,15.0));map.controller.animateTo(GeoPoint(f.latitude,f.longitude))}
+  else{centerOnFix=true;say("جارٍ البحث عن إشارة GPS… اخرج لمكان مكشوف إن لزم.")}
  }
  override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
   super.onRequestPermissionsResult(requestCode,permissions,grantResults)
   if(requestCode==5002){if(grantResults.any{it==PackageManager.PERMISSION_GRANTED})startAlerts() else say("صلاحية الإشعارات مرفوضة، فلن تصلك التنبيهات.")}
   if(requestCode==5010){val a=pendingLoc;pendingLoc=null;if(hasLocationPermission())a?.invoke() else say("صلاحية الموقع مرفوضة.")}
-  if(requestCode==5003){if(grantResults.any{it==PackageManager.PERMISSION_GRANTED})locate(false)}
-  if(requestCode==5001){if(grantResults.any{it==PackageManager.PERMISSION_GRANTED})locate(true) else say("صلاحية الموقع مرفوضة. فعّلها من إعدادات التطبيق.")}
+  if(requestCode==5003){if(grantResults.any{it==PackageManager.PERMISSION_GRANTED}){startGps()}}
+  if(requestCode==5001){if(grantResults.any{it==PackageManager.PERMISSION_GRANTED}){startGps();locate(true)} else say("صلاحية الموقع مرفوضة. فعّلها من إعدادات التطبيق.")}
  }
  private fun showNoLocation(){
   worker.execute{try{
@@ -722,7 +743,11 @@ class MainActivity:AppCompatActivity() {
   if(!::coordChip.isInitialized)return
   val c=map.mapCenter
   var gps=""
-  try{val fx=myLoc?.lastFix;if(fx!=null)gps="\nGPS ±${fx.accuracy.toInt()} م"+(if(fx.hasAltitude())" • ${fx.altitude.toInt()} م ارتفاع" else "")}catch(_:Exception){}
+  try{val m=myLoc;val fx=m?.lastFix
+   gps=if(fx!=null)"\nGPS ±${fx.accuracy.toInt()} م"+(if(fx.hasAltitude())" • ${fx.altitude.toInt()} م ارتفاع" else "")
+   else if(!hasLocationPermission())"\nGPS: لا صلاحية"
+   else if(m!=null&&!m.enabled())"\nGPS: مغلق في الهاتف"
+   else "\nGPS: جارٍ البحث…"}catch(_:Exception){}
   coordChip.text=Geo.dms(c.latitude,c.longitude)+gps
   val st=prefs.getInt("style2",0).coerceIn(0,8)
   infoBox.text="${styleShort[st]} • ${map.zoomLevelDouble.toInt()}/${map.maxZoomLevel.toInt()} • ☄ ${shown.size}"
@@ -1051,8 +1076,8 @@ class MainActivity:AppCompatActivity() {
    localDb.replaceAll(parsed);runOnUiThread{data=parsed;applyFilter();say("تم استيراد ${parsed.size} سجل.")}
   }catch(e:Exception){runOnUiThread{say("فشل الاستيراد: ${e.message}")}}}}
  }
- override fun onResume(){super.onResume();if(::map.isInitialized)map.onResume();myLoc?.enableMyLocation();try{compass?.enableCompass()}catch(_:Exception){};try{sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let{sm.registerListener(sensorL,it,SensorManager.SENSOR_DELAY_UI)}}catch(_:Exception){}}
- override fun onPause(){try{sm.unregisterListener(sensorL)}catch(_:Exception){};myLoc?.disableMyLocation();try{compass?.disableCompass()}catch(_:Exception){};if(::map.isInitialized)map.onPause();super.onPause()}
+ override fun onResume(){super.onResume();if(::map.isInitialized)map.onResume();startGps();try{compass?.enableCompass()}catch(_:Exception){};try{sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let{sm.registerListener(sensorL,it,SensorManager.SENSOR_DELAY_UI)}}catch(_:Exception){}}
+ override fun onPause(){try{sm.unregisterListener(sensorL)}catch(_:Exception){};myLoc?.stop();try{compass?.disableCompass()}catch(_:Exception){};if(::map.isInitialized)map.onPause();super.onPause()}
  override fun onDestroy(){ui.removeCallbacks(tick);worker.shutdownNow();if(::map.isInitialized)map.onDetach();super.onDestroy()}
 }
 

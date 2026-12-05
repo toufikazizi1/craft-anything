@@ -18,7 +18,7 @@ android { namespace 'com.meteoriteatlas'; compileSdk 36
    if (System.getenv("KEYSTORE_FILE") != null) signingConfig signingConfigs.release
   }
  }
- defaultConfig { applicationId 'com.meteoriteatlas'; minSdk 23; targetSdk 36; versionCode 15; versionName '1.14' }
+ defaultConfig { applicationId 'com.meteoriteatlas'; minSdk 23; targetSdk 36; versionCode 16; versionName '1.15' }
 }
 dependencies {
  implementation 'org.osmdroid:osmdroid-android:6.1.20'

@@ -28,6 +28,7 @@ class RouteOverlay(
  var rulerMode=false
  var navTarget:GeoPoint?=null
  var myPos:GeoPoint?=null
+ var fix:android.location.Location?=null
  var showWps=true
  var recTrack:List<GeoPoint> = emptyList()
  var savedTracks:List<List<GeoPoint>> = emptyList()
@@ -143,6 +144,21 @@ class RouteOverlay(
    if(p[0]< -100||p[1]< -100||p[0]>osmv.width+100||p[1]>osmv.height+150)continue
    badge(c,p[0],p[1],w)
    label(c,w.name,p[0],p[1]+15*d,12f)
+  }
+  // my location: accuracy circle + blue dot
+  val fx=fix
+  if(fx!=null){
+   val q=px(GeoPoint(fx.latitude,fx.longitude),proj)
+   val mpp=156543.03392*cos(Math.toRadians(fx.latitude))/Math.pow(2.0,osmv.zoomLevelDouble)
+   val rr=(fx.accuracy/mpp).toFloat().coerceIn(0f,osmv.width.toFloat())
+   if(rr>6*d){fill.color=Color.argb(40,33,150,243);c.drawCircle(q[0],q[1],rr,fill);edge.color=Color.argb(120,33,150,243);edge.strokeWidth=1.5f*d;c.drawCircle(q[0],q[1],rr,edge);edge.color=Color.WHITE}
+   fill.color=Color.WHITE;c.drawCircle(q[0],q[1],11*d,fill)
+   fill.color=Color.rgb(33,150,243);c.drawCircle(q[0],q[1],8*d,fill)
+   if(fx.hasBearing()&&fx.speed>0.8f){
+    val br=Math.toRadians(fx.bearing.toDouble()-osmv.mapOrientation)
+    val ax=q[0]+sin(br).toFloat()*20*d;val ay=q[1]-cos(br).toFloat()*20*d
+    line.color=Color.rgb(33,150,243);line.strokeWidth=4*d;c.drawLine(q[0],q[1],ax,ay,line)
+   }
   }
   // crosshair at centre
   val cx=osmv.width/2f;val cy=osmv.height/2f
